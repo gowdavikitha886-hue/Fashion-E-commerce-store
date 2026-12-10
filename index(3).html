@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Maison V | Fashion Store</title>
+<style>
+:root{--ink:#241c24;--bg:#fbf8f6;--card:#fff;--plum:#6d2e55;--blush:#f1dde3;--line:#e4dadd}
+*{box-sizing:border-box}
+body{margin:0;font-family:"Segoe UI",system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+h1,h2,h3,.logo{font-family:Georgia,serif;font-weight:400}
+nav{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:12px 4%;background:var(--card);border-bottom:1px solid var(--line)}
+.logo{font-size:1.5rem;margin-right:auto}
+main{max-width:1100px;margin:auto;padding:20px}
+button{font:inherit;cursor:pointer;border:1px solid var(--plum);background:var(--plum);color:#fff;border-radius:24px;padding:8px 16px}
+button.alt{background:transparent;color:var(--plum)}
+button:disabled{opacity:.4;cursor:default}
+input,select,textarea{font:inherit;width:100%;padding:10px;border:1px solid var(--line);border-radius:8px;background:#fff}
+.hero{background:var(--blush);padding:36px;border-radius:90px 12px 12px 12px;margin-bottom:20px}
+.hero h1{font-size:2.4rem;margin:0}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}
+.pic{font-size:4.5rem;text-align:center;background:var(--blush);border-radius:90px 90px 8px 8px;padding:20px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
+.row>input,.row>select{flex:1;min-width:140px}
+.auth{max-width:400px;margin:auto}
+.auth input{margin-bottom:10px}
+.err{color:#b00020;min-height:1.4em}
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;background:var(--card)}
+td,th{padding:8px;border-bottom:1px solid var(--line);text-align:left}
+#toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 18px;border-radius:20px;display:none}
+</style>
+</head>
+<body>
+<nav id="nav"></nav>
+<main id="app"></main>
+<div id="toast" role="status"></div>
+<script>
+// Demo only: browser storage is not secure. Use Spring Security + BCrypt in production.
+const memory = {};
+function load(k, d){ try{ const v = localStorage.getItem('mv2_'+k); return v ? JSON.parse(v) : (memory[k] ?? d); }catch(e){ return memory[k] ?? d; } }
+function save(k, v){ memory[k] = v; try{ localStorage.setItem('mv2_'+k, JSON.stringify(v)); }catch(e){} }
+
+let users = load('users', []);
+[{name:'Store Admin',email:'admin@fashionstore.com',password:'Admin123',role:'admin'},
+ {name:'Demo Customer',email:'user@fashionstore.com',password:'User123',role:'customer'}]
+.forEach(d => { if(!users.some(u => u.email === d.email)) users.push(d); });
+save('users', users);
+
+let products = load('products', [
+ ['Silk Wrap Dress','Aurelia','Women',2499,8,'👗'],['Linen Shirt','Northline','Men',1499,12,'👔'],
+ ['Kids Hoodie','Pipkin','Kids',899,10,'🧥'],['Street Sneakers','Stride','Shoes',2999,6,'👟'],
+ ['Leather Tote','Aurelia','Handbags',3499,4,'👜'],['Classic Watch','Tempo','Watches',4999,5,'⌚'],
+ ['Sunglasses','Northline','Accessories',999,0,'🕶️'],['Rose Lipstick','Petal','Beauty',599,20,'💄']
+].map((p,i) => ({id:i+1,name:p[0],brand:p[1],category:p[2],price:p[3],stock:p[4],icon:p[5]})));
+let orders = load('orders', []);
+let carts = load('carts', {});
+let session = load('session', null);
+let view = 'shop', query = '', category = '';
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const me = () => users.find(u => u.email === session);
+const cart = () => carts[session] || (carts[session] = {});
+const money = n => '₹' + n.toLocaleString('en-IN');
+function toast(m){ const t=$('toast'); t.textContent=m; t.style.display='block'; clearTimeout(t.timer); t.timer=setTimeout(()=>t.style.display='none',2500); }
+function go(v){ view=v; render(); }
+
+function render(){
+  const u = me();
+  const count = u ? Object.values(cart()).reduce((a,b)=>a+b,0) : 0;
+  $('nav').innerHTML = `<span class="logo">Maison V</span><button class="alt" onclick="go('shop')">Shop</button>` +
+    (!u ? `<button onclick="go('login')">Log in</button><button class="alt" onclick="go('register')">Create account</button>`
+    : (u.role==='admin' ? `<button class="alt" onclick="go('admin')">Admin dashboard</button>`
+      : `<button class="alt" onclick="go('cart')">Cart (${count})</button><button class="alt" onclick="go('account')">My account</button>`)
+      + `<button onclick="logout()">Log out</button>`);
+  if((view==='admin' && u?.role!=='admin') || (['cart','account'].includes(view) && u?.role!=='customer')) view='login';
+  ({shop,login,register,cart:cartView,account,admin})[view]();
+}
+
+/* ---------- Authentication ---------- */
+const pwField = () => `<input id="pw" type="password" placeholder="Password" required>
+ <label><input type="checkbox" style="width:auto" onchange="$('pw').type=this.checked?'text':'password'"> Show password</label>`;
+function login(){
+  $('app').innerHTML = `<form class="card auth" onsubmit="doLogin(event)"><h2>Log in</h2>
+   <input id="email" type="email" placeholder="Email" required>${pwField()}
+   <p class="err" id="err"></p><button>Log in</button>
+   <p>New here? <a href="#" onclick="go('register');return false">Create an account</a></p></form>`;
+}
+function register(){
+  $('app').innerHTML = `<form class="card auth" onsubmit="doRegister(event)"><h2>Create account</h2>
+   <input id="name" placeholder="Full name" required><input id="email" type="email" placeholder="Email" required>
+   ${pwField()}<p>At least 6 characters, with a letter and a number.</p>
+   <p class="err" id="err"></p><button>Create account</button></form>`;
+}
+function startSession(u){
+  session = u.email; save('session', session);
+  go(u.role==='admin' ? 'admin' : 'shop');
+  toast('Welcome, ' + u.name);
+}
+function doLogin(e){
+  e.preventDefault();
+  const email = $('email').value.trim().toLowerCase();
+  const u = users.find(x => x.email===email && x.password===$('pw').value);
+  if(!u) return $('err').textContent = 'Email or password is incorrect.';
+  startSession(u);
+}
+function doRegister(e){
+  e.preventDefault();
+  const name=$('name').value.trim(), email=$('email').value.trim().toLowerCase(), password=$('pw').value;
+  if(!name) return $('err').textContent='Enter your name.';
+  if(users.some(u=>u.email===email)) return $('err').textContent='This email already has an account. Log in instead.';
+  if(!/^(?=.*[A-Za-z])(?=.*\d).{6,}$/.test(password)) return $('err').textContent='Password does not meet the rules above.';
+  const u={name,email,password,role:'customer'};
+  users.push(u); save('users',users); startSession(u);
+}
+function logout(){ session=null; save('session',null); go('login'); }
+
+/* ---------- Shop and cart ---------- */
+function shop(){
+  const cats=[...new Set(products.map(p=>p.category))];
+  $('app').innerHTML=`<div class="hero"><h1>The season edit</h1><p>Dresses, shirts, shoes and more.</p></div>
+  <div class="row"><input placeholder="Search products or brands" value="${esc(query)}" oninput="query=this.value;list()">
+  <select onchange="category=this.value;list()"><option value="">All categories</option>${cats.map(c=>`<option ${c===category?'selected':''}>${esc(c)}</option>`).join('')}</select></div>
+  <div class="grid" id="list"></div>`;
+  list();
+}
+function list(){
+  const found=products.filter(p=>(!category||p.category===category)&&(p.name+p.brand).toLowerCase().includes(query.toLowerCase()));
+  $('list').innerHTML=found.map(p=>`<div class="card"><div class="pic">${p.icon}</div><h3>${esc(p.name)}</h3>
+  <p>${esc(p.brand)}<br><b>${money(p.price)}</b><br>${p.stock?p.stock+' in stock':'Out of stock'}</p>
+  <button ${p.stock?'':'disabled'} onclick="add(${p.id})">Add to cart</button></div>`).join('')||'<p>No products match. Try another search.</p>';
+}
+function add(id){
+  if(!me()){ go('login'); return toast('Log in to add items'); }
+  if(me().role==='admin') return toast('Use a customer account to shop');
+  const p=products.find(x=>x.id===id), q=cart()[id]||0;
+  if(q>=p.stock) return toast('No more stock');
+  cart()[id]=q+1; save('carts',carts); render(); toast('Added to cart');
+}
+function qty(id,d){
+  const p=products.find(x=>x.id===id);
+  cart()[id]=Math.min(p.stock,cart()[id]+d);
+  if(cart()[id]<1) delete cart()[id];
+  save('carts',carts); render();
+}
+function items(){
+  Object.keys(cart()).forEach(id=>{ const p=products.find(x=>x.id==id); if(!p||!p.stock) delete cart()[id]; else cart()[id]=Math.min(cart()[id],p.stock); });
+  return Object.entries(cart()).map(([id,q])=>({p:products.find(x=>x.id==id),q}));
+}
+function cartView(){
+  const list=items(), sub=list.reduce((s,i)=>s+i.p.price*i.q,0), ship=sub>1999?0:99;
+  $('app').innerHTML=`<h2>Your cart</h2>`+(!list.length?'<p>Your cart is empty.</p>':
+  list.map(i=>`<div class="card row"><span style="flex:1">${i.p.icon} ${esc(i.p.name)}</span>
+   <button class="alt" onclick="qty(${i.p.id},-1)">−</button>${i.q}<button class="alt" onclick="qty(${i.p.id},1)">+</button><b>${money(i.p.price*i.q)}</b></div>`).join('')+
+  `<p>Delivery: ${money(ship)}<br><b>Total: ${money(sub+ship)}</b></p>
+  <form class="card" onsubmit="order(event,${sub+ship})"><div class="row"><input id="address" placeholder="Delivery address" required>
+  <select id="pay"><option>Cash on Delivery</option><option>UPI (simulated)</option><option>Card (simulated)</option></select></div><button>Place order</button></form>`);
+}
+function order(e,total){
+  e.preventDefault();
+  const list=items();
+  list.forEach(i=>i.p.stock-=i.q);
+  orders.unshift({id:'ORD'+Date.now(),email:session,items:list.map(i=>i.p.name+' × '+i.q).join(', '),total,address:$('address').value,pay:$('pay').value,status:'Confirmed'});
+  carts[session]={};
+  save('orders',orders); save('products',products); save('carts',carts);
+  go('account'); toast('Order placed');
+}
+function account(){
+  const u=me(), mine=orders.filter(o=>o.email===session);
+  $('app').innerHTML=`<h2>Welcome, ${esc(u.name)}</h2><p>${esc(u.email)}</p><h3>My orders</h3>`+
+  (mine.map(o=>`<div class="card"><b>${o.id}</b>: ${o.status}<br>${esc(o.items)}<br>${money(o.total)}, ${o.pay}<br>${esc(o.address)}</div>`).join('')||'<p>No orders yet.</p>');
+}
+
+/* ---------- Admin ---------- */
+function admin(){
+  const states=['Pending','Confirmed','Processing','Shipped','Out for Delivery','Delivered','Cancelled'];
+  const revenue=orders.filter(o=>o.status!=='Cancelled').reduce((s,o)=>s+o.total,0);
+  $('app').innerHTML=`<h2>Admin dashboard</h2>
+  <p>Products: ${products.length}, customers: ${users.filter(u=>u.role==='customer').length}, orders: ${orders.length}, revenue: ${money(revenue)}</p>
+  <h3>Add product</h3><form class="row" onsubmit="addProduct(event)"><input id="pn" placeholder="Name" required><input id="pb" placeholder="Brand" required>
+  <input id="pc" placeholder="Category" required><input id="pp" type="number" min="1" placeholder="Price" required><input id="ps" type="number" min="0" placeholder="Stock" required><button>Add product</button></form>
+  <h3>Products</h3><div class="scroll"><table>${products.map(p=>`<tr><td>${esc(p.name)}</td><td>${money(p.price)}</td><td>Stock ${p.stock}</td><td><button class="alt" onclick="removeProduct(this,${p.id})">Delete</button></td></tr>`).join('')}</table></div>
+  <h3>Orders</h3><div class="scroll"><table>${orders.map((o,n)=>`<tr><td>${o.id}<br>${esc(o.email)}</td><td>${esc(o.items)}</td><td><select onchange="setStatus(${n},this.value)">${states.map(s=>`<option ${s===o.status?'selected':''}>${s}</option>`).join('')}</select></td></tr>`).join('')||'<tr><td>No orders yet.</td></tr>'}</table></div>
+  <h3>Registered users</h3><div class="scroll"><table>${users.map(u=>`<tr><td>${esc(u.name)}</td><td>${esc(u.email)}</td><td>${u.role}</td></tr>`).join('')}</table></div>`;
+}
+function addProduct(e){
+  e.preventDefault();
+  products.push({id:Date.now(),name:$('pn').value,brand:$('pb').value,category:$('pc').value,price:+$('pp').value,stock:+$('ps').value,icon:'🛍️'});
+  save('products',products); render(); toast('Product added');
+}
+function removeProduct(btn,id){
+  if(btn.textContent==='Delete') return btn.textContent='Confirm delete';
+  products=products.filter(p=>p.id!==id); save('products',products); render();
+}
+function setStatus(n,s){ orders[n].status=s; save('orders',orders); render(); toast('Status updated'); }
+
+if(session && !me()) session=null;
+render();
+</script>
+</body>
+</html>
